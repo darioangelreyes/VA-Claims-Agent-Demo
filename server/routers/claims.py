@@ -118,6 +118,7 @@ class PendingClaim(BaseModel):
     priorityLevel: str
     fraudScore: float
     complianceScore: float
+    fraudReason: Optional[str] = None
     isPactAct: Optional[bool] = True
 
 

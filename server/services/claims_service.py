@@ -344,7 +344,8 @@ class ClaimsService:
                 current_status,
                 priority_level,
                 fraud_score,
-                compliance_score
+                compliance_score,
+                fraud_reason
             FROM {self.schema}.claims
             WHERE current_status IN ('PENDING', 'DECISION_READY', 'REVIEW_REQUIRED')
             ORDER BY 
@@ -371,6 +372,7 @@ class ClaimsService:
                         "priorityLevel": row[5],
                         "fraudScore": float(row[6]) if row[6] else 0.0,
                         "complianceScore": float(row[7]) if row[7] else 100.0,
+                        "fraudReason": row[8] if len(row) > 8 else None,
                     }
                     for row in results
                 ]

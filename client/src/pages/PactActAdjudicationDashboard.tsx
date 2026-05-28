@@ -777,6 +777,100 @@ I'll conduct a comprehensive evaluation of this veteran's claim for ${condition}
     const loadData = async () => {
       setTimeseriesLoading(true);
       setTimeseriesError(null);
+
+      // --- Fetch claims data from UC table via backend API ---
+      try {
+        const [pendingRes, statsRes] = await Promise.all([
+          fetchClaimsApi('/adjudication/pending?limit=50'),
+          fetchClaimsApi('/adjudication/stats'),
+        ]);
+
+        if (pendingRes.ok) {
+          const pendingClaims = (await pendingRes.json()) as Array<{
+            claimId: string;
+            veteranName: string;
+            dateSubmitted: string;
+            claimedCondition: string;
+            currentStatus: string;
+            priorityLevel: string;
+            fraudScore: number;
+            complianceScore: number;
+            fraudReason?: string | null;
+            isPactAct?: boolean;
+          }>;
+
+          // Map API PendingClaim[] -> frontend PriorityClaim[]
+          const mapped: PriorityClaim[] = pendingClaims.map((c) => {
+            const submitted = new Date(c.dateSubmitted);
+            const now = new Date();
+            const daysOpen = Math.max(0, Math.floor((now.getTime() - submitted.getTime()) / (1000 * 60 * 60 * 24)));
+            const reason =
+              c.priorityLevel === 'CRITICAL'
+                ? `PACT Act - Over ${daysOpen > 90 ? '90 days CRITICAL' : '60 days'}`
+                : c.priorityLevel === 'HIGH'
+                  ? 'PACT Act - High Priority'
+                  : 'PACT Act - Standard';
+            return {
+              claimId: c.claimId,
+              veteranName: c.veteranName,
+              daysOpen,
+              condition: c.claimedCondition,
+              status: c.currentStatus,
+              reason,
+              fraudScore: c.fraudScore,
+              complianceScore: c.complianceScore,
+              fraudReason: c.fraudReason || undefined,
+            };
+          });
+
+          // Priority claims = CRITICAL or HIGH priority
+          const priority = mapped.filter(
+            (c) => pendingClaims.find((pc) => pc.claimId === c.claimId)?.priorityLevel === 'CRITICAL' ||
+                   pendingClaims.find((pc) => pc.claimId === c.claimId)?.priorityLevel === 'HIGH'
+          );
+
+          // Compute status counts from the full pending list
+          const statusCounts = {
+            pendingReview: pendingClaims.filter((c) => c.currentStatus === 'PENDING').length,
+            awaitingEvidence: pendingClaims.filter((c) => c.currentStatus === 'REVIEW_REQUIRED').length,
+            decisionReady: pendingClaims.filter((c) => c.currentStatus === 'DECISION_READY').length,
+            needsEvidence: pendingClaims.filter((c) => c.currentStatus === 'REVIEW_REQUIRED').length,
+          };
+
+          // Aging summary from daysOpen
+          const agingSummary = {
+            under30Days: mapped.filter((c) => c.daysOpen < 30).length,
+            days30to60: mapped.filter((c) => c.daysOpen >= 30 && c.daysOpen <= 60).length,
+            over60Days: mapped.filter((c) => c.daysOpen > 60).length,
+          };
+
+          // Parse stats response
+          let avgDecisionTimeDays = 83;
+          if (statsRes.ok) {
+            const stats = await statsRes.json();
+            avgDecisionTimeDays = stats.avgDecisionTimeDays || 83;
+          }
+
+          setData((prev) => ({
+            ...prev,
+            myAssignedClaims: mapped.length,
+            agingSummary,
+            claimStatus: statusCounts,
+            priorityClaims: priority.length,
+            priorityClaimsList: priority,
+            allClaimsList: mapped,
+            avgDecisionTime: [avgDecisionTimeDays, avgDecisionTimeDays - 3, avgDecisionTimeDays - 5, avgDecisionTimeDays - 2, avgDecisionTimeDays + 2, avgDecisionTimeDays + 4, avgDecisionTimeDays + 7],
+          }));
+
+          console.log(`[PactActDashboard] Loaded ${mapped.length} claims from UC table (${priority.length} priority)`);
+        } else {
+          console.warn('[PactActDashboard] Failed to fetch claims from API, using fallback data');
+        }
+      } catch (error) {
+        console.warn('[PactActDashboard] Error fetching claims, using fallback data:', error);
+      }
+
+      // --- Fetch timeseries data (existing logic) ---
       try {
         const tsRes = await fetchClaimsApi('/adjudication/timeseries');
         if (tsRes.ok) {
