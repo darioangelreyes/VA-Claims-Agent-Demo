@@ -14,5 +14,83 @@
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
     <div id="root"></div>
-  </body>
+  
+
+
+
+
+<script>
+(function() {
+  // Persist preference in localStorage
+  var PREF_KEY = 'va-claims-data-source';
+  var pref = localStorage.getItem(PREF_KEY) || 'live'; // default to live
+
+  // If user chose static, intercept fetch to block the /adjudication/pending call
+  // This causes React's catch block to use hardcoded fallback data
+  if (pref === 'static') {
+    var origFetch = window.fetch;
+    window.fetch = function(url, opts) {
+      if (typeof url === 'string' && url.indexOf('/adjudication/pending') !== -1) {
+        return Promise.resolve(new Response('{}', { status: 503, statusText: 'Data source set to static' }));
+      }
+      if (typeof url === 'string' && url.indexOf('/adjudication/stats') !== -1) {
+        return Promise.resolve(new Response('{}', { status: 503, statusText: 'Data source set to static' }));
+      }
+      return origFetch.apply(this, arguments);
+    };
+  }
+
+  // --- Indicator UI ---
+  var container = null;
+
+  function render() {
+    if (!container) return;
+    var isLive = pref === 'live';
+    var dotColor = isLive ? '#4ade80' : '#94a3b8';
+    var bgColor = isLive ? 'rgba(34,197,94,0.15)' : 'rgba(148,163,184,0.15)';
+    var borderColor = isLive ? 'rgba(74,222,128,0.5)' : 'rgba(148,163,184,0.4)';
+    var textColor = isLive ? '#86efac' : '#cbd5e1';
+
+    container.innerHTML =
+      '<div style="display:flex;justify-content:center;padding:0 0 10px 0;gap:4px;align-items:center">' +
+      '<button id="live-toggle-btn" style="display:inline-flex;align-items:center;gap:8px;padding:5px 16px;border-radius:9999px;font-size:12px;font-weight:500;cursor:pointer;border:1px solid ' + borderColor + ';background:' + bgColor + ';color:' + textColor + ';transition:all 0.2s;font-family:inherit;outline:none" title="Click to switch data source">' +
+      '<span style="position:relative;width:32px;height:16px;border-radius:9999px;background:' + (isLive ? '#166534' : '#334155') + ';display:inline-block;transition:background 0.2s">' +
+      '<span style="position:absolute;top:2px;' + (isLive ? 'left:16px' : 'left:2px') + ';width:12px;height:12px;border-radius:50%;background:' + dotColor + ';transition:left 0.2s;box-shadow:0 1px 3px rgba(0,0,0,0.3)"></span>' +
+      '</span>' +
+      (isLive ? 'Live Data \u2014 Unity Catalog' : 'Static Demo Data') +
+      '</button>' +
+      '</div>';
+  }
+
+  function toggle() {
+    pref = pref === 'live' ? 'static' : 'live';
+    localStorage.setItem(PREF_KEY, pref);
+    // Reload so React re-runs its useEffect with (or without) fetch interception
+    window.location.reload();
+  }
+
+  // Wait for banner, then inject
+  var poll = setInterval(function() {
+    var h1 = document.querySelector('h1');
+    if (h1 && h1.textContent.indexOf('CLAIMS') !== -1) {
+      clearInterval(poll);
+      var banner = h1;
+      var p = h1;
+      while (p) {
+        if (p.className && p.className.indexOf('#09234c') !== -1) { banner = p; break; }
+        p = p.parentElement;
+      }
+      container = document.createElement('div');
+      container.id = 'live-data-indicator';
+      banner.appendChild(container);
+      render();
+      container.addEventListener('click', function(e) {
+        if (e.target.closest('#live-toggle-btn')) toggle();
+      });
+    }
+  }, 300);
+  setTimeout(function() { clearInterval(poll); }, 15000);
+})();
+</script>
+</body>
 </html>

@@ -98,6 +98,10 @@ const PactActAdjudicationDashboard = () => {
   }>>([]);
   const [showRawLogs, setShowRawLogs] = useState(true);
 
+  // Live data indicator state
+  const [dataSource, setDataSource] = useState<'loading' | 'live' | 'static'>('loading');
+  const [dataSourceDetail, setDataSourceDetail] = useState<string>('Connecting to UC...');
+
   const [timeseriesRows, setTimeseriesRows] = useState<
     Array<{
       weekStart: string;
@@ -863,11 +867,17 @@ I'll conduct a comprehensive evaluation of this veteran's claim for ${condition}
           }));
 
           console.log(`[PactActDashboard] Loaded ${mapped.length} claims from UC table (${priority.length} priority)`);
+          setDataSource('live');
+          setDataSourceDetail(`Live: ${mapped.length} claims from Unity Catalog`);
         } else {
           console.warn('[PactActDashboard] Failed to fetch claims from API, using fallback data');
+          setDataSource('static');
+          setDataSourceDetail('API unavailable — using demo data');
         }
       } catch (error) {
         console.warn('[PactActDashboard] Error fetching claims, using fallback data:', error);
+        setDataSource('static');
+        setDataSourceDetail('Network error — using demo data');
       }
 
       // --- Fetch timeseries data (existing logic) ---
@@ -903,6 +913,53 @@ I'll conduct a comprehensive evaluation of this veteran's claim for ${condition}
   useEffect(() => {
     setSuggestResult(null);
   }, [selectedClaim?.claimId]);
+
+  const handleToggleDataSource = async () => {
+    if (dataSource === 'live') {
+      // Already live — no action needed, but show a pulse
+      setDataSourceDetail('Already connected to Unity Catalog');
+      return;
+    }
+    // Retry fetching live data
+    setDataSource('loading');
+    setDataSourceDetail('Reconnecting to UC...');
+    try {
+      const pendingRes = await fetchClaimsApi('/adjudication/pending?limit=50');
+      if (pendingRes.ok) {
+        const pendingClaims = await pendingRes.json();
+        const mapped: PriorityClaim[] = pendingClaims.map((c: any) => {
+          const submitted = new Date(c.dateSubmitted);
+          const now = new Date();
+          const daysOpen = Math.max(0, Math.floor((now.getTime() - submitted.getTime()) / (1000 * 60 * 60 * 24)));
+          const reason = c.priorityLevel === 'CRITICAL'
+            ? `PACT Act - Over ${daysOpen > 90 ? '90 days CRITICAL' : '60 days'}`
+            : c.priorityLevel === 'HIGH' ? 'PACT Act - High Priority' : 'PACT Act - Standard';
+          return { claimId: c.claimId, veteranName: c.veteranName, daysOpen, condition: c.claimedCondition, status: c.currentStatus, reason, fraudScore: c.fraudScore, complianceScore: c.complianceScore, fraudReason: c.fraudReason || undefined };
+        });
+        const priority = mapped.filter((_c: any, i: number) => pendingClaims[i]?.priorityLevel === 'CRITICAL' || pendingClaims[i]?.priorityLevel === 'HIGH');
+        const statusCounts = {
+          pendingReview: pendingClaims.filter((c: any) => c.currentStatus === 'PENDING').length,
+          awaitingEvidence: pendingClaims.filter((c: any) => c.currentStatus === 'REVIEW_REQUIRED').length,
+          decisionReady: pendingClaims.filter((c: any) => c.currentStatus === 'DECISION_READY').length,
+          needsEvidence: pendingClaims.filter((c: any) => c.currentStatus === 'REVIEW_REQUIRED').length,
+        };
+        const agingSummary = {
+          under30Days: mapped.filter((c: PriorityClaim) => c.daysOpen < 30).length,
+          days30to60: mapped.filter((c: PriorityClaim) => c.daysOpen >= 30 && c.daysOpen <= 60).length,
+          over60Days: mapped.filter((c: PriorityClaim) => c.daysOpen > 60).length,
+        };
+        setData((prev) => ({ ...prev, myAssignedClaims: mapped.length, agingSummary, claimStatus: statusCounts, priorityClaims: priority.length, priorityClaimsList: priority, allClaimsList: mapped }));
+        setDataSource('live');
+        setDataSourceDetail(`Live: ${mapped.length} claims from Unity Catalog`);
+      } else {
+        setDataSource('static');
+        setDataSourceDetail('API unavailable — using demo data');
+      }
+    } catch {
+      setDataSource('static');
+      setDataSourceDetail('Connection failed — using demo data');
+    }
+  };
 
   const chartData = (() => {
     const byWeek: Record<string, { weekStart: string; total: number; pact: number }> = {};
@@ -1084,6 +1141,26 @@ I'll conduct a comprehensive evaluation of this veteran's claim for ${condition}
 
   return (
     <div className="min-h-screen bg-gray-100">
+      {/* Live Data Source Indicator */}
+      <div className="flex justify-end mb-2">
+        <button
+          onClick={handleToggleDataSource}
+          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer border ${
+            dataSource === 'live'
+              ? 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100'
+              : dataSource === 'loading'
+                ? 'bg-yellow-50 text-yellow-700 border-yellow-200 animate-pulse'
+                : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200'
+          }`}
+          title={dataSourceDetail}
+        >
+          <span className={`w-2 h-2 rounded-full ${
+            dataSource === 'live' ? 'bg-green-500' : dataSource === 'loading' ? 'bg-yellow-500' : 'bg-gray-400'
+          }`} />
+          {dataSource === 'live' ? 'Live Data' : dataSource === 'loading' ? 'Connecting...' : 'Demo Data'}
+          {dataSource === 'static' && <span className="text-[10px] opacity-70">(click to connect)</span>}
+        </button>
+      </div>
       {/* Header */}
       <div className="bg-[#09234c] text-white shadow-lg">
         <div className="max-w-[1600px] mx-auto px-8 py-6 flex items-center justify-between">
@@ -1097,6 +1174,39 @@ I'll conduct a comprehensive evaluation of this veteran's claim for ${condition}
             />
           </div>
         </div>
+        {/* Live Data Source Indicator */}
+        <div style={{ display: 'flex', justifyContent: 'center', paddingBottom: '12px' }}>
+          <button
+            onClick={handleToggleDataSource}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '4px 14px',
+              borderRadius: '9999px',
+              fontSize: '12px',
+              fontWeight: 500,
+              cursor: 'pointer',
+              border: '1px solid',
+              transition: 'all 0.2s',
+              borderColor: dataSource === 'live' ? '#4ade80' : dataSource === 'loading' ? '#facc15' : 'rgba(255,255,255,0.3)',
+              backgroundColor: dataSource === 'live' ? 'rgba(34,197,94,0.15)' : dataSource === 'loading' ? 'rgba(250,204,21,0.15)' : 'rgba(255,255,255,0.08)',
+              color: dataSource === 'live' ? '#86efac' : dataSource === 'loading' ? '#fde047' : 'rgba(255,255,255,0.7)',
+            }}
+            title={dataSourceDetail}
+          >
+            <span style={{
+              width: '8px',
+              height: '8px',
+              borderRadius: '50%',
+              backgroundColor: dataSource === 'live' ? '#4ade80' : dataSource === 'loading' ? '#facc15' : '#9ca3af',
+              animation: dataSource === 'loading' ? 'pulse 1.5s infinite' : 'none',
+            }} />
+            {dataSource === 'live' ? 'Live Data — Unity Catalog' : dataSource === 'loading' ? 'Connecting...' : 'Demo Data'}
+            {dataSource === 'static' && <span style={{ fontSize: '10px', opacity: 0.7, marginLeft: '4px' }}>(click to connect)</span>}
+          </button>
+        </div>
+
       </div>
 
       <div className="max-w-[1600px] mx-auto px-8 py-6">

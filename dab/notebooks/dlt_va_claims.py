@@ -22,6 +22,8 @@ from pyspark.sql.types import (
     DateType,
     TimestampType,
 )
+import random as _rng
+from datetime import date as _date, timedelta as _timedelta
 
 # -----------------------------------------------------------------------------
 # Bronze — vendor-style raw extracts (synthetic)
@@ -30,6 +32,88 @@ from pyspark.sql.types import (
 
 @dp.materialized_view(comment="Cerner-style flat claim line extract (synthetic)")
 def bronze_cerner_claim_extract():
+    _VETERAN_NAMES = [
+        "Phillips, Brandon M.",
+        "Scott, Wayne A.",
+        "Martin, Stephen G.",
+        "Gutierrez, Douglas R.",
+        "Harris, Johnny C.",
+        "Davis, Charles H.",
+        "Kim, Henry C.",
+        "Robinson, William K.",
+        "Carter, Donald C.",
+        "Phillips, Raymond J.",
+        "Cox, Samuel J.",
+        "Robinson, Joseph B.",
+        "Lopez, Michael G.",
+        "Diaz, Kenneth L.",
+        "Hill, Anthony T.",
+        "Clark, Patrick J.",
+        "Martinez, Gary R.",
+        "Davis, Matthew N.",
+        "Sanchez, Vincent W.",
+        "Baker, Jonathan D.",
+        "Gonzalez, Timothy D.",
+        "Young, Paul W.",
+        "Flores, Alexander H.",
+        "Harris, Timothy W.",
+        "Jones, Thomas L.",
+        "Taylor, Louis S.",
+        "Lewis, Wayne A.",
+        "Williams, Arthur D.",
+        "Young, Russell F.",
+        "Thompson, Jesse T.",
+        "Smith, Ralph L.",
+        "Rivera, Peter P.",
+        "Brown, Mark J.",
+        "Young, Donald H.",
+        "Carter, Carl J.",
+        "Martin, Mark F.",
+        "Reyes, Jose B.",
+        "Cook, Ryan A.",
+        "Scott, Dennis R.",
+        "Lee, Jack W.",
+        "Wilson, Gregory H.",
+        "Smith, Kyle J.",
+        "Moore, Zachary P.",
+        "Ramirez, Thomas L.",
+        "Gonzalez, Dennis M.",
+        "Scott, George R.",
+        "Lewis, Nathan R.",
+        "Nguyen, Philip M.",
+        "Lopez, Lawrence B.",
+        "Baker, Thomas A.",
+        "Cox, Charles F.",
+        "Walker, Joseph C.",
+        "Cooper, Jason G.",
+        "Collins, William W.",
+        "Lee, Alexander M.",
+        "Morales, Stephen G.",
+        "Moore, Jeffrey T.",
+        "Lewis, Vincent L.",
+        "Peterson, Harold F.",
+        "Murphy, Jason N.",
+        "Morales, Christopher C.",
+        "Taylor, Russell E.",
+        "Diaz, Wayne B.",
+        "Robinson, Christopher D.",
+        "Lewis, Gary E.",
+        "Parker, Justin F.",
+        "Allen, Ralph W.",
+        "Ortiz, Eric P.",
+        "Wilson, Gregory C.",
+        "Carter, Jerry R.",
+        "Peterson, Wayne H.",
+        "Jackson, Kyle J.",
+        "Rogers, Charles H.",
+        "Sanchez, Bruce E.",
+        "Phillips, Albert M.",
+        "Gonzalez, Philip B.",
+        "King, Russell P.",
+        "Cooper, Anthony C.",
+        "Anderson, Robert W.",
+        "Stewart, Gary P.",
+    ]
     rows = []
     conditions = [
         ("J44.1", "Chronic obstructive pulmonary disease", "Burn Pit"),
@@ -45,6 +129,7 @@ def bronze_cerner_claim_extract():
         "APPROVED",
     ]
     priorities = ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
+    _rng.seed(2026)
     for i in range(120):
         icd, cond, exp = conditions[i % len(conditions)]
         st = statuses[i % len(statuses)]
@@ -53,8 +138,8 @@ def bronze_cerner_claim_extract():
             (
                 f"CERNER-{100000 + i}",
                 f"V{i % 80 + 1:05d}",
-                f"Veteran_{i % 80 + 1}",
-                f"2024-{1 + (i % 11):02d}-{1 + (i % 27):02d}",
+                _VETERAN_NAMES[i % 80],
+                (_date.today() - _timedelta(days=_rng.randint(1, 120))).isoformat(),
                 cond,
                 icd,
                 st,
@@ -312,7 +397,7 @@ def gold_claims():
     b = spark.table("bronze_cerner_claim_extract")
     return b.select(
         F.col("cerner_claim_id").alias("claim_id"),
-        F.concat(F.lit("Veteran "), F.col("patient_mrn")).alias("veteran_name"),
+        F.col("patient_display_name").alias("veteran_name"),
         F.to_date(F.col("service_date")).alias("date_submitted"),
         F.col("diagnosis_text").alias("claimed_condition"),
         F.col("claim_status").alias("current_status"),
@@ -415,3 +500,4 @@ def gold_claims_timeseries():
         )
         .orderBy("week_start", "current_status")
     )
+

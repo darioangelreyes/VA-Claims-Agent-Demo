@@ -347,7 +347,7 @@ class ClaimsService:
                 compliance_score,
                 fraud_reason
             FROM {self.schema}.claims
-            WHERE current_status IN ('PENDING', 'DECISION_READY', 'REVIEW_REQUIRED')
+            WHERE current_status IN ('PENDING', 'DECISION_READY', 'REVIEW_REQUIRED', 'AWAITING_EVIDENCE', 'NEEDS_EVIDENCE')
             ORDER BY 
                 CASE priority_level 
                     WHEN 'CRITICAL' THEN 1 
@@ -362,15 +362,25 @@ class ClaimsService:
             results = await self._execute_query(sql)
             
             if results:
+                # Map DB status to display-friendly names expected by frontend
+                STATUS_MAP = {
+                    "PENDING": "Pending Review",
+                    "DECISION_READY": "Decision Ready",
+                    "REVIEW_REQUIRED": "Awaiting Evidence",
+                    "AWAITING_EVIDENCE": "Awaiting Evidence",
+                    "NEEDS_EVIDENCE": "Needs Evidence",
+                    "APPROVED": "Decision Ready",
+                    "DENIED": "Decision Ready",
+                }
                 return [
                     {
                         "claimId": str(row[0]),
                         "veteranName": row[1],
                         "dateSubmitted": row[2],
                         "claimedCondition": row[3],
-                        "currentStatus": row[4],
+                        "currentStatus": STATUS_MAP.get(str(row[4]).upper(), str(row[4])),
                         "priorityLevel": row[5],
-                        "fraudScore": float(row[6]) if row[6] else 0.0,
+                        "fraudScore": float(row[6]) / 100.0 if row[6] else 0.0,
                         "complianceScore": float(row[7]) if row[7] else 100.0,
                         "fraudReason": row[8] if len(row) > 8 else None,
                     }
